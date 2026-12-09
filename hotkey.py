@@ -201,6 +201,10 @@ class HotkeyToggle(threading.Thread):
         self._deactivate_hooked = False
         self._restored_at = 0.0
         self._first_activated_at = 0.0
+        # 启动时如果游戏在前台，窗口可能根本没被激活（Windows 全屏程序会拦住），
+        # 笔记于是只是置顶、没焦点，点外面也永远不会收起。起来 0.4 秒后主动抢一次。
+        self._activate_pending = True
+        self._started_at = time.monotonic()
         self._hide_pending_at = 0.0
         # 刚收起来就别马上再收一次，避免「收了又被弹回来」打成闪烁
         self._last_hide_at = 0.0
@@ -254,6 +258,10 @@ class HotkeyToggle(threading.Thread):
         now = time.monotonic()
         iconic = bool(user32.IsIconic(hwnd))
         visible = bool(user32.IsWindowVisible(hwnd))
+        if self._activate_pending and visible and not iconic and now - self._started_at >= 0.4:
+            self._activate_pending = False
+            log.info("startup: activating the note")
+            self._ui(self._grab_foreground)
         fg_self, fg_taskbar, fg_allowed = self._foreground_snapshot(hwnd)
         entered = fg_self and not self._last_fg_self
 
@@ -407,6 +415,7 @@ class HotkeyToggle(threading.Thread):
         hwnd = self._hwnd
         if not hwnd:
             return
+        game_was = self.game_foreground()
         try:
             fg = user32.GetForegroundWindow()
             if fg and int(fg) != int(hwnd):
@@ -431,7 +440,9 @@ class HotkeyToggle(threading.Thread):
                 log.info("SetForegroundWindow failed, used SwitchToThisWindow")
             # 游戏失焦后一般会自己放开；有的只在启动时锁一次，这句兜底
             user32.ClipCursor(None)
-            self._cursor_into_window()
+            if game_was:
+                # 只在从游戏里唤回时挪光标；从桌面/任务栏启动不要动用户的鼠标
+                self._cursor_into_window()
             log.info("grabbed foreground, cursor clip released")
         except Exception:
             log.exception("could not grab foreground")
@@ -520,13 +531,19 @@ class HotkeyToggle(threading.Thread):
             return
         now = time.monotonic()
         if now - self._restored_at < 0.35:
+            log.info("deactivate ignored: just restored")
             return
-        if not self._first_activated_at or now - self._first_activated_at < 1.2:
+        if not self._first_activated_at:
+            log.info("deactivate ignored: window never activated")
+            return
+        if now - self._first_activated_at < 1.2:
+            log.info("deactivate ignored: window just activated")
             return
         if now - self._last_hide_at < 0.5:
             return
         if user32.IsIconic(self._hwnd) or not user32.IsWindowVisible(self._hwnd):
             return
+        log.info("deactivate scheduled")
         self._hide_pending_at = now
 
     def _maybe_hide_pending(self, now: float, fg_self: bool, fg_taskbar: bool) -> None:
@@ -542,6 +559,7 @@ class HotkeyToggle(threading.Thread):
         # 被动的悬浮层（笔记从未激活、游戏一直有焦点）根本不会触发 Deactivate，
         # 所以「边玩边看」不受影响——那种情况下点游戏不会走到这里。
         if fg_self or fg_taskbar:
+            log.info("hide cancelled: fg_self=%s fg_taskbar=%s", fg_self, fg_taskbar)
             return
         log.info("deactivate -> hide")
         self._last_hide_at = now
