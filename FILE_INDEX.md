@@ -911,3 +911,20 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\diagnose_black_window.
 - `test_ghost_info.py` 的「界灵 keeps its alias」是**资料文件里这条注记已被删掉**导致的，
   改成「留空或旧值（繁体：扰物灵）都放行」，不再误报。
 - 全套测试：test_ghost_info ALL PASS、test_ui ALL PASS、test_cursed ALL PASS、test_mobile_sheet 全部通过。
+
+### 2026-12-09 游戏里打开笔记时鼠标被游戏锁在中心
+
+- 症状：游戏（无边框/全屏）前台时按 Ctrl+J 唤出笔记，笔记看得见但鼠标一直卡在游戏窗口中心，
+  点不到笔记。
+- 根因：游戏用 `ClipCursor` 把光标裁剪在自己的窗口里；而 `_restore_on_ui` 在「游戏在前台」时
+  特意用 `SW_SHOWNOACTIVATE`（不抢焦点）恢复，游戏一直是前台，裁剪一直有效。
+- 修法（`hotkey.py`）：
+  - `_cursor_captured()`：用 `GetClipCursor` 跟虚拟桌面比较，判断是否有程序在裁剪光标；
+  - `_grab_foreground()`：`AttachThreadInput` + `SetForegroundWindow`（失败再 `SwitchToThisWindow`）
+    把笔记抢到前台，然后 `ClipCursor(NULL)` 清掉裁剪；光标不在笔记范围内时 `SetCursorPos` 挪到笔记中心；
+  - `_restore_on_ui()`：游戏在前台时先 `SW_SHOWNOACTIVATE` 显示，**只有检测到光标被裁剪才抢前台**，
+    没裁剪时保持原来「不打扰游戏」的行为；
+  - `_toggle_on_ui()`：笔记可见但没焦点、且光标被裁剪时，这次 Ctrl+J 改为「抢回前台」而不是收起；
+    再按一次才最小化。
+- 需要**游戏里实机验证**：Ctrl+J 唤出 → 鼠标能动且能点证据；点回游戏 → 笔记仍在；
+  再按 Ctrl+J → 抢回前台。`hotkey.py` 两份（主仓库 / 原版素材版）已同步，md5 一致。

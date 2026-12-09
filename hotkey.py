@@ -98,6 +98,8 @@ user32.ShowWindow.argtypes = (wintypes.HWND, ctypes.c_int)
 user32.ShowWindow.restype = wintypes.BOOL
 user32.SetForegroundWindow.argtypes = (wintypes.HWND,)
 user32.SetForegroundWindow.restype = wintypes.BOOL
+user32.SwitchToThisWindow.argtypes = (wintypes.HWND, wintypes.BOOL)
+user32.SwitchToThisWindow.restype = None
 user32.SetWindowPos.argtypes = (
     wintypes.HWND,
     wintypes.HWND,
@@ -110,6 +112,29 @@ user32.SetWindowPos.argtypes = (
 user32.SetWindowPos.restype = wintypes.BOOL
 user32.GetWindowPlacement.argtypes = (wintypes.HWND, ctypes.POINTER(WINDOWPLACEMENT))
 user32.GetWindowPlacement.restype = wintypes.BOOL
+
+# 抢前台 / 解除游戏的鼠标裁剪（游戏把光标锁在屏幕中心时用）
+user32.AttachThreadInput.argtypes = (wintypes.DWORD, wintypes.DWORD, wintypes.BOOL)
+user32.AttachThreadInput.restype = wintypes.BOOL
+user32.ClipCursor.argtypes = (ctypes.POINTER(wintypes.RECT),)
+user32.ClipCursor.restype = wintypes.BOOL
+user32.GetClipCursor.argtypes = (ctypes.POINTER(wintypes.RECT),)
+user32.GetClipCursor.restype = wintypes.BOOL
+user32.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
+user32.GetWindowRect.restype = wintypes.BOOL
+user32.SetCursorPos.argtypes = (ctypes.c_int, ctypes.c_int)
+user32.SetCursorPos.restype = wintypes.BOOL
+user32.GetSystemMetrics.argtypes = (ctypes.c_int,)
+user32.GetSystemMetrics.restype = ctypes.c_int
+
+kernel32.GetCurrentThreadId.argtypes = ()
+kernel32.GetCurrentThreadId.restype = wintypes.DWORD
+
+# GetSystemMetrics 的虚拟桌面尺寸索引
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
 
 kernel32.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
 kernel32.OpenProcess.restype = wintypes.HANDLE
@@ -341,6 +366,93 @@ class HotkeyToggle(threading.Thread):
             return False
         return _process_name(pid.value) == GAME_EXE
 
+    def _is_self_foreground(self) -> bool:
+        hwnd = self._hwnd
+        fg = user32.GetForegroundWindow()
+        if not hwnd or not fg:
+            return False
+        root = user32.GetAncestor(fg, GA_ROOT) or fg
+        return int(root) == int(hwnd)
+
+    def _cursor_captured(self) -> bool:
+        """别的程序（多半是游戏）是不是把鼠标裁剪住了？
+
+        游戏用 ClipCursor 把光标锁在窗口中心时，GetClipCursor 返回的矩形比
+        整个虚拟桌面小；没有裁剪时返回的就是桌面矩形。只看形状，不认进程名，
+        这样全屏游戏、窗口化游戏、别的模拟器都能覆盖到。
+        """
+        rect = wintypes.RECT()
+        if not user32.GetClipCursor(ctypes.byref(rect)):
+            return False
+        vx = user32.GetSystemMetrics(SM_XVIRTUALSCREEN)
+        vy = user32.GetSystemMetrics(SM_YVIRTUALSCREEN)
+        vw = user32.GetSystemMetrics(SM_CXVIRTUALSCREEN)
+        vh = user32.GetSystemMetrics(SM_CYVIRTUALSCREEN)
+        return (
+            rect.left > vx + 1
+            or rect.top > vy + 1
+            or rect.right < vx + vw - 1
+            or rect.bottom < vy + vh - 1
+        )
+
+    def _grab_foreground(self) -> None:
+        """把笔记抢到前台，并解除游戏对光标的裁剪。
+
+        无边框游戏在前台时会 ClipCursor 把鼠标钉在窗口中心，笔记只是置顶、
+        不拿焦点的话光标既动不了也点不到笔记（用户 2026-12-09 反馈）。
+        先把前台抢过来（AttachThreadInput 绕开 Windows 的前台锁），再
+        ClipCursor(NULL) 清掉游戏留下的裁剪；光标如果不在笔记范围内，
+        顺手挪到笔记中心，省得用户先找鼠标。
+        """
+        hwnd = self._hwnd
+        if not hwnd:
+            return
+        try:
+            fg = user32.GetForegroundWindow()
+            if fg and int(fg) != int(hwnd):
+                tid_fg = user32.GetWindowThreadProcessId(fg, None)
+                tid_me = kernel32.GetCurrentThreadId()
+                attached = False
+                if tid_fg and tid_me and int(tid_fg) != int(tid_me):
+                    attached = bool(
+                        user32.AttachThreadInput(tid_me, tid_fg, True)
+                    )
+                try:
+                    ok = bool(user32.SetForegroundWindow(hwnd))
+                finally:
+                    if attached:
+                        user32.AttachThreadInput(tid_me, tid_fg, False)
+            else:
+                ok = bool(user32.SetForegroundWindow(hwnd))
+            if not ok:
+                # 前台锁偶尔还是拦得住（对方进程权限更高时常见）；
+                # SwitchToThisWindow 是任务栏用的那条路，兜底再试一次。
+                user32.SwitchToThisWindow(hwnd, True)
+                log.info("SetForegroundWindow failed, used SwitchToThisWindow")
+            # 游戏失焦后一般会自己放开；有的只在启动时锁一次，这句兜底
+            user32.ClipCursor(None)
+            self._cursor_into_window()
+            log.info("grabbed foreground, cursor clip released")
+        except Exception:
+            log.exception("could not grab foreground")
+
+    def _cursor_into_window(self) -> None:
+        """光标被锁在屏幕中心时多半不在笔记上，挪到笔记中心。"""
+        hwnd = self._hwnd
+        rect = wintypes.RECT()
+        if not hwnd or not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return
+        pt = wintypes.POINT()
+        if not user32.GetCursorPos(ctypes.byref(pt)):
+            return
+        inside = (
+            rect.left <= pt.x <= rect.right and rect.top <= pt.y <= rect.bottom
+        )
+        if not inside:
+            user32.SetCursorPos(
+                (rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2
+            )
+
     def _allowed_root(self, root) -> bool:
         pid = wintypes.DWORD()
         user32.GetWindowThreadProcessId(wintypes.HWND(root), ctypes.byref(pid))
@@ -508,6 +620,13 @@ class HotkeyToggle(threading.Thread):
         log.info("toggle (iconic=%s)", iconic)
         if iconic:
             self._restore_on_ui()
+        elif self._is_self_foreground():
+            self._minimize_on_ui()
+        elif self._cursor_captured():
+            # 笔记露在游戏上面、但焦点和鼠标都在游戏手里：这次按 Ctrl+J
+            # 先把笔记抢回来（顺带解锁光标），再按一次才收起。
+            log.info("toggle: cursor captured by foreground app -> activate")
+            self._grab_foreground()
         else:
             self._minimize_on_ui()
 
@@ -546,8 +665,11 @@ class HotkeyToggle(threading.Thread):
         allowed = self.game_foreground()
         log.info("restore (game_foreground=%s)", allowed)
         if allowed:
-            # 游戏在前台：恢复但不抢走游戏焦点
+            # 游戏在前台：先显示。游戏把鼠标裁剪住时（光标锁在中心）必须把
+            # 前台抢过来，否则笔记看得到、点不到；没裁剪就保持不打扰游戏。
             user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+            if self._cursor_captured():
+                self._grab_foreground()
         else:
             # 从浏览器/桌面唤回：把笔记带到前台。否则恢复后笔记没有焦点，
             # 热键会立刻注销，用户再按 Ctrl+J 就关不掉了。
