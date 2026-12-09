@@ -922,9 +922,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\diagnose_black_window.
   - `_cursor_captured()`：用 `GetClipCursor` 跟虚拟桌面比较，判断是否有程序在裁剪光标；
   - `_grab_foreground()`：`AttachThreadInput` + `SetForegroundWindow`（失败再 `SwitchToThisWindow`）
     把笔记抢到前台，然后 `ClipCursor(NULL)` 清掉裁剪；光标不在笔记范围内时 `SetCursorPos` 挪到笔记中心；
-  - `_restore_on_ui()`：游戏在前台时先 `SW_SHOWNOACTIVATE` 显示，**只有检测到光标被裁剪才抢前台**，
-    没裁剪时保持原来「不打扰游戏」的行为；
-  - `_toggle_on_ui()`：笔记可见但没焦点、且光标被裁剪时，这次 Ctrl+J 改为「抢回前台」而不是收起；
+  - `_restore_on_ui()`：游戏在前台时**一律抢前台**（2026-12-09 第二轮改）。
+    原先只想「检测到光标被裁剪才抢」，但 Unity 全屏时 `GetClipCursor` 返回的矩形可能正好
+    等于整个屏幕（它靠每帧把光标拉回中心 + 隐藏光标来锁鼠标），检测不到 → 笔记只显示、
+    永远没有焦点 → 点外面也不会触发收起。日志证据：`restore (game_foreground=True)` 后面
+    没有 `grabbed foreground`；
+  - `_toggle_on_ui()`：笔记可见但没焦点时，这次 Ctrl+J 一律「抢回前台」而不是收起；
     再按一次才最小化。
 - **点回游戏就收起（同日第二轮）**：`_maybe_hide_pending` 去掉了「游戏在前台就不收」的例外。
   笔记被激活后点游戏，游戏会重新 ClipCursor 把鼠标锁回中心，笔记再压着屏幕中间就没法玩；

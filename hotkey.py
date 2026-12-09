@@ -629,13 +629,11 @@ class HotkeyToggle(threading.Thread):
             self._restore_on_ui()
         elif self._is_self_foreground():
             self._minimize_on_ui()
-        elif self._cursor_captured():
-            # 笔记露在游戏上面、但焦点和鼠标都在游戏手里：这次按 Ctrl+J
-            # 先把笔记抢回来（顺带解锁光标），再按一次才收起。
-            log.info("toggle: cursor captured by foreground app -> activate")
-            self._grab_foreground()
         else:
-            self._minimize_on_ui()
+            # 笔记还在屏幕上、但焦点在别的程序（多半是游戏）：这次按 Ctrl+J
+            # 先把笔记抢回来，再按一次才收起。否则它会一直「可见但点不动」。
+            log.info("toggle: visible but not focused -> activate")
+            self._grab_foreground()
 
     def _minimize_on_ui(self) -> None:
         hwnd = self._hwnd
@@ -672,11 +670,13 @@ class HotkeyToggle(threading.Thread):
         allowed = self.game_foreground()
         log.info("restore (game_foreground=%s)", allowed)
         if allowed:
-            # 游戏在前台：先显示。游戏把鼠标裁剪住时（光标锁在中心）必须把
-            # 前台抢过来，否则笔记看得到、点不到；没裁剪就保持不打扰游戏。
-            user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
-            if self._cursor_captured():
-                self._grab_foreground()
+            # 游戏在前台也直接把笔记抢到前台（2026-12-09 第二轮）。
+            # 之前只想置顶不抢焦点，但那样笔记根本没有焦点：点它自己要激活一次，
+            # 点外面又因为没有「失焦」事件而永远不收起；再加上 Unity 每帧把光标
+            # 拉回中心并隐藏，看得到点不到。现在统一「唤回 = 可操作」。
+            user32.ShowWindow(hwnd, SW_RESTORE)
+            log.info("restore: cursor_captured=%s", self._cursor_captured())
+            self._grab_foreground()
         else:
             # 从浏览器/桌面唤回：把笔记带到前台。否则恢复后笔记没有焦点，
             # 热键会立刻注销，用户再按 Ctrl+J 就关不掉了。
