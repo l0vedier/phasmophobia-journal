@@ -955,3 +955,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\diagnose_black_window.
   （`_grab_foreground` / `_cursor_captured` / `_cursor_into_window`）、
   `app.js` 含「雷魂」不含「雷兽」、`ghost_info.js` md5 与仓库一致、`资料\` 已带。
 - **尚未发布到 GitHub**；原版素材版同名 v1.6-原版素材 也已在它自己的 dist 里重打。
+- **已发布**：`gh release create v1.6 dist/phasmophobia-journal-v1.6-win64.zip --title "恐鬼症笔记 v1.6"`，
+  自动成为 Latest；资产 18,753,072 字节。发布说明在 `dist\notes-v1.6.md`。
+- 发布后按用户要求**删除了本地成品**（文件夹、中文分享 zip、ASCII 上传副本，均送回收站），
+  源码和打包脚本保留，随时可以重打。`dist\` 里只留手机版 APK 和几份发布说明。
