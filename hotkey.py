@@ -508,10 +508,13 @@ class HotkeyToggle(threading.Thread):
         之间抖一下），当场就收会和紧跟着的 Activate 打成来回，表现为
         窗口疯狂闪烁。晚 200 毫秒看一眼前台，抖动自己就过去了。
 
-        三个例外，否则会把功能弄坏：
+        两个例外，否则会把功能弄坏：
         - 点到任务栏：交给任务栏那套逻辑，不然按钮会点不动；
-        - 切到游戏：笔记本来就是压在游戏上的悬浮层，收了就没法边玩边看；
         - 刚打开或刚被 Ctrl+J 叫回来的那一瞬间，别一落地就被收掉。
+
+        切到游戏**不再**例外（2026-12-09）：笔记激活后点回游戏，游戏会重新
+        ClipCursor 锁住鼠标，笔记再压着中间就没法玩；被动悬浮（笔记没激活过、
+        焦点一直在游戏）不会触发 Deactivate，所以那种用法不受影响。
         """
         if self._stop_event.is_set() or not self._hwnd or self._hide_pending_at:
             return
@@ -534,7 +537,11 @@ class HotkeyToggle(threading.Thread):
         hwnd = self._hwnd
         if not hwnd or user32.IsIconic(hwnd) or not user32.IsWindowVisible(hwnd):
             return
-        if fg_self or fg_taskbar or self.game_foreground():
+        # 2026-12-09 起不再因为「游戏在前台」就不收：笔记被激活后点回游戏，
+        # 游戏会重新 ClipCursor 把鼠标锁在中心，笔记再压在屏幕中间就没法玩了。
+        # 被动的悬浮层（笔记从未激活、游戏一直有焦点）根本不会触发 Deactivate，
+        # 所以「边玩边看」不受影响——那种情况下点游戏不会走到这里。
+        if fg_self or fg_taskbar:
             return
         log.info("deactivate -> hide")
         self._last_hide_at = now
