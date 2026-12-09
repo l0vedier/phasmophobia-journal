@@ -946,3 +946,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\diagnose_black_window.
 - 鼠标只在「从游戏唤回」时挪进笔记（`_grab_foreground` 里先记 `game_was`），
   桌面/任务栏启动不动用户鼠标。
 - 用户实测通过（2026-12-09 12:3x）。原版素材版 `hotkey.py` 已同步，v1.6 分享包已重打。
+
+### 2026-12-09 桌面版 v1.6 打包（主仓库版）
+
+- `version.py` → `1.6`，`app/index.html` 标题同步（原来是 v1.4，落后两个版本）。
+- `python tools/build_share.py` → `dist\恐鬼症笔记 v1.6\`（32.1 MB）+
+  `dist\恐鬼症笔记 v1.6-分享.zip`（17.9 MB）。已核对：exe 内含新版 hotkey
+  （`_grab_foreground` / `_cursor_captured` / `_cursor_into_window`）、
+  `app.js` 含「雷魂」不含「雷兽」、`ghost_info.js` md5 与仓库一致、`资料\` 已带。
+- **尚未发布到 GitHub**；原版素材版同名 v1.6-原版素材 也已在它自己的 dist 里重打。
