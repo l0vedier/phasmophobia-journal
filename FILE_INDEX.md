@@ -934,3 +934,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\diagnose_black_window.
   而被动的悬浮层（笔记没激活过、焦点一直在游戏）根本不会触发 Deactivate，所以那种用法不受影响。
 - 需要**游戏里实机验证**：Ctrl+J 唤出 → 鼠标能动、能点证据；点游戏 → 笔记收起、游戏恢复；
   再按 Ctrl+J → 重新唤出并抢回前台。`hotkey.py` 两份（主仓库 / 原版素材版）已同步，md5 一致。
+
+### 2026-12-09 补：启动时笔记没有焦点（点外面不收起的真因）
+
+- 用户复测：光标不再锁死，但点笔记外面不收。日志显示那次运行**没有任何 Ctrl+J**——
+  笔记是在游戏运行时直接启动的，全屏游戏挡住了窗口激活，笔记只有置顶、没有焦点，
+  点游戏不会产生「失焦」事件，收起逻辑永远走不到。
+- 修法：`HotkeyToggle._step` 在窗口可见 0.4s 后主动 `_grab_foreground()` 一次
+  （`_activate_pending` 标记）；同时给失焦链路加诊断日志：
+  `deactivate scheduled` / `deactivate ignored: 原因` / `hide cancelled: fg_self/fg_taskbar`。
+- 鼠标只在「从游戏唤回」时挪进笔记（`_grab_foreground` 里先记 `game_was`），
+  桌面/任务栏启动不动用户鼠标。
+- 用户实测通过（2026-12-09 12:3x）。原版素材版 `hotkey.py` 已同步，v1.6 分享包已重打。
